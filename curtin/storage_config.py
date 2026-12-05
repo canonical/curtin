@@ -480,6 +480,38 @@ class ProbertParser(object):
         return multipath.is_mpath_partition(
             blockdev.get('DEVNAME', ''), blockdev)
 
+    def is_composed_virtual(self, blockdev):
+        """ Return True for a /devices/virtual/block device that
+            BlockdevParser does not emit: anything that is neither a
+            multipath device nor a partition. Such devices are either
+            modelled by another parser (LVM, dm-crypt, RAID, bcache) or
+            not modelled at all.
+        """
+        if not blockdev.get('DEVPATH', '').startswith(
+                '/devices/virtual/block'):
+            return False
+        if self.is_mpath_device(blockdev):
+            return False
+        if self.is_mpath_partition(blockdev):
+            return False
+        return blockdev.get('DEVTYPE', '') != 'partition'
+
+    def is_unmodelled_volume(self, blockdev, volume_id):
+        """ Return True if no parser emits a storage config item for
+            this device, so nothing may reference volume_id.
+
+            This is a composed virtual device that blockdev_to_id could
+            not classify as LVM, dm-crypt, RAID or multipath (it got the
+            generic "disk-" prefix) and that is not a bcache device: for
+            example a plain device-mapper map such as those Ventoy
+            creates, a zvol or a loop device.
+        """
+        if not self.is_composed_virtual(blockdev):
+            return False
+        if blockdev.get('DEVNAME', '').startswith('/dev/bcache'):
+            return False
+        return volume_id.startswith('disk-')
+
     @staticmethod
     def looks_like_ldm_disk(blockdev) -> bool:
         """ Tell if the disk looks like a Windows dynamic disk or LDM (aka.
@@ -691,11 +723,8 @@ class BlockdevParser(ProbertParser):
 
         for devname, data in self.blockdev_data.items():
             # skip composed devices here, except partitions and multipath
-            if data.get('DEVPATH', '').startswith('/devices/virtual/block'):
-                if not self.is_mpath_device(data):
-                    if not self.is_mpath_partition(data):
-                        if data.get('DEVTYPE', '') != "partition":
-                            continue
+            if self.is_composed_virtual(data):
+                continue
             # skip disks that are members of multipath devices
             if self.is_mpath_member(data):
                 continue
@@ -974,6 +1003,12 @@ class FilesystemParser(ProbertParser):
 
             volume_id = self.blockdev_to_id(blockdev_data)
 
+            # a format must not reference a volume that no parser emits
+            if self.is_unmodelled_volume(blockdev_data, volume_id):
+                LOG.debug('ignoring filesystem on unmodelled device %s',
+                          devname)
+                continue
+
             # don't capture non-filesystem usage
             # crypto is just a disguised filesystem
             if data['USAGE'] not in ("filesystem", "crypto"):
@@ -1249,6 +1284,11 @@ class MountParser(ProbertParser):
             return {}
 
         source_id = self.blockdev_to_id(self.blockdev_data[source])
+        # FilesystemParser emits no format for such a device
+        if self.is_unmodelled_volume(self.blockdev_data[source], source_id):
+            LOG.debug('ignoring mount for unmodelled device %s', source)
+            return {}
+
         return {'type': 'mount',
                 'id': 'mount-%s' % source_id,
                 'path': mdata.get('target'),

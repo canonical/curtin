@@ -1422,6 +1422,113 @@ class TestExtractStorageConfig(CiTestCase):
             self.assertFalse(
                     part['path'].startswith('/dev/mapper/ventoy-part'))
 
+    def _ventoy_dm_probe_data(self):
+        # Reduced from the probe data of LP: #2174420 and LP: #2150152.
+        # Ventoy maps the ISO as /dev/dm-0 (DM_NAME=ventoy, mounted on
+        # /cdrom) and the partition holding it as another plain dm
+        # device: here /dev/dm-1, a linear map of /dev/sda1.
+        return {
+            'blockdev': {
+                '/dev/sda': {
+                    'DEVNAME': '/dev/sda',
+                    'DEVPATH': ('/devices/pci0000:00/0000:00:01.1/ata1/'
+                                'host0/target0:0:0/0:0:0:0/block/sda'),
+                    'DEVTYPE': 'disk',
+                    'ID_PART_TABLE_TYPE': 'dos',
+                    'ID_SERIAL': 'GAMER_L_TA1D0240A',
+                    'MAJOR': '8',
+                    'MINOR': '0',
+                    'attrs': {'size': '240057409536', 'ro': '0'},
+                },
+                '/dev/sda1': {
+                    'DEVNAME': '/dev/sda1',
+                    'DEVPATH': ('/devices/pci0000:00/0000:00:01.1/ata1/'
+                                'host0/target0:0:0/0:0:0:0/block/sda/'
+                                'sda1'),
+                    'DEVTYPE': 'partition',
+                    'ID_PART_ENTRY_NUMBER': '1',
+                    'ID_PART_ENTRY_TYPE': '0x83',
+                    'ID_PART_TABLE_TYPE': 'dos',
+                    'MAJOR': '8',
+                    'MINOR': '1',
+                    'attrs': {'size': '240053649408', 'ro': '0',
+                              'partition': '1', 'start': '2048'},
+                },
+                '/dev/dm-0': {
+                    'DEVLINKS': ('/dev/disk/by-id/dm-name-ventoy '
+                                 '/dev/mapper/ventoy'),
+                    'DEVNAME': '/dev/dm-0',
+                    'DEVPATH': '/devices/virtual/block/dm-0',
+                    'DEVTYPE': 'disk',
+                    'DM_NAME': 'ventoy',
+                    'MAJOR': '252',
+                    'MINOR': '0',
+                    'attrs': {'size': '6518976512', 'ro': '0'},
+                },
+                '/dev/dm-1': {
+                    'DEVLINKS': ('/dev/disk/by-id/dm-name-sda1 '
+                                 '/dev/mapper/sda1'),
+                    'DEVNAME': '/dev/dm-1',
+                    'DEVPATH': '/devices/virtual/block/dm-1',
+                    'DEVTYPE': 'disk',
+                    'DM_NAME': 'sda1',
+                    'MAJOR': '252',
+                    'MINOR': '1',
+                    'attrs': {'size': '240053649408', 'ro': '0'},
+                },
+            },
+            'filesystem': {
+                '/dev/sda1': {
+                    'TYPE': 'ext4',
+                    'USAGE': 'filesystem',
+                    'UUID': '4d2c9d1d-02ad-41dc-bfad-f10fe81f4a2d',
+                },
+                '/dev/dm-0': {
+                    'TYPE': 'iso9660',
+                    'USAGE': 'filesystem',
+                    'UUID': '2026-04-23-02-18-51-00',
+                },
+                '/dev/dm-1': {
+                    'TYPE': 'ext4',
+                    'USAGE': 'filesystem',
+                    'UUID': '4d2c9d1d-02ad-41dc-bfad-f10fe81f4a2d',
+                },
+            },
+            'mount': [
+                {'source': '/dev/mapper/ventoy', 'target': '/cdrom',
+                 'fstype': 'iso9660', 'maj:min': '252:0'},
+                # e.g. automounted by the live session
+                {'source': '/dev/mapper/sda1', 'target': '/media/EXTERNAL',
+                 'fstype': 'ext4', 'maj:min': '252:1'},
+            ],
+        }
+
+    @skipUnlessJsonSchema()
+    def test_filesystem_on_plain_dm_device_is_ignored(self):
+        # LP: #2190900: a format and a mount on a plain dm device used
+        # to reference a volume that BlockdevParser never emits, and
+        # extraction failed with "Invalid dep_id (disk-dm-N)".
+        extracted = storage_config.extract_storage_config(
+            self._ventoy_dm_probe_data(), strict=True)
+        config = extracted['storage']['config']
+        storage_config.validate_config(extracted['storage'])
+        self.assertEqual(
+            ['disk-sda', 'partition-sda1', 'format-partition-sda1'],
+            [cfg['id'] for cfg in config])
+
+    def test_filesystem_parser_ignores_plain_dm_device(self):
+        probe_data = self._ventoy_dm_probe_data()
+        configs, errors = FilesystemParser(probe_data).parse()
+        self.assertEqual([], errors)
+        self.assertEqual(['format-partition-sda1'],
+                         [cfg['id'] for cfg in configs])
+
+    def test_mount_parser_ignores_plain_dm_device(self):
+        probe_data = self._ventoy_dm_probe_data()
+        configs, errors = MountParser(probe_data).parse()
+        self.assertEqual([], errors)
+        self.assertEqual([], configs)
+
 
 class TestSelectConfigs(CiTestCase):
     def test_basic(self):
