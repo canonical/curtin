@@ -745,6 +745,12 @@ class BlockdevParser(ProbertParser):
         # accept non-empty (removing whitspace) strings
         return len(''.join(id_value.split())) > 0
 
+    @staticmethod
+    def valid_wwn(wwn):
+        """ Return True if wwn is accepted by the disk schema. """
+        patterns = schemas.DISK['properties']['wwn']['oneOf']
+        return any(re.search(p['pattern'], wwn) for p in patterns)
+
     def get_unique_ids(self, blockdev):
         """ extract preferred ID_* keys for www and serial values.
 
@@ -766,8 +772,17 @@ class BlockdevParser(ProbertParser):
         for skey, id_keys in source_keys.items():
             for id_key in id_keys:
                 if id_key in blockdev and skey not in uniq:
-                    if self.valid_id(blockdev[id_key]):
-                        uniq[skey] = blockdev[id_key]
+                    value = blockdev[id_key]
+                    if not self.valid_id(value):
+                        continue
+                    # An unrecognised wwn would fail the schema and get the
+                    # whole disk (and so everything on it) dropped; path and
+                    # serial still identify the disk.
+                    if skey == 'wwn' and not self.valid_wwn(value):
+                        LOG.warning('%s: ignoring unrecognised %s %r',
+                                    blockdev.get('DEVNAME'), id_key, value)
+                        continue
+                    uniq[skey] = value
 
         return uniq
 
@@ -939,7 +954,14 @@ class BlockdevParser(ProbertParser):
             if blockdev_data.get('ID_PART_ENTRY_SCHEME') == 'gpt':
                 part_uuid = blockdev_data.get('ID_PART_ENTRY_UUID')
                 if part_uuid is not None:
-                    entry['uuid'] = part_uuid
+                    # The uuid is optional and only informational; a value
+                    # that fails the schema would get the whole partition
+                    # (and so its format and mount) dropped (LP: #2083924).
+                    if re.fullmatch(schemas._uuid_pattern, part_uuid):
+                        entry['uuid'] = part_uuid
+                    else:
+                        LOG.warning('%s: ignoring invalid partition uuid %r',
+                                    devname, part_uuid)
 
             ptype = blockdev_data.get('ID_PART_ENTRY_TYPE')
             if ptype is not None:

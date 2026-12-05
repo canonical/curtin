@@ -490,6 +490,33 @@ class TestBlockdevParser(CiTestCase):
         self.assertEqual(expected_ids,
                          self.bdevp.get_unique_ids(blockdev))
 
+    def test_get_unique_ids_ignores_unrecognised_wwn_values(self):
+        """ BlockdevParser skips ID_WWN_* values the schema rejects. """
+        self.bdevp.blockdev_data['/dev/sda'] = {
+            'DEVTYPE': 'disk',
+            'DEVNAME': '/dev/sda',
+            'ID_SERIAL': '3600224806509d192d362bf93d8cd70ed',
+            'ID_WWN': '600224806509d192',
+            'ID_WWN_WITH_EXTENSION': '600224806509d192d362bf93d8cd70ed',
+        }
+        blockdev = self.bdevp.blockdev_data['/dev/sda']
+        expected_ids = {'serial': '3600224806509d192d362bf93d8cd70ed'}
+        self.assertEqual(expected_ids,
+                         self.bdevp.get_unique_ids(blockdev))
+
+    def test_get_unique_ids_falls_back_to_recognised_wwn(self):
+        """ BlockdevParser uses ID_WWN if ID_WWN_WITH_EXTENSION is bad. """
+        self.bdevp.blockdev_data['/dev/sda'] = {
+            'DEVTYPE': 'disk',
+            'DEVNAME': '/dev/sda',
+            'ID_WWN': '0x600224806509d192',
+            'ID_WWN_WITH_EXTENSION': 'naa.600224806509d192d362bf93d8cd70ed',
+        }
+        blockdev = self.bdevp.blockdev_data['/dev/sda']
+        expected_ids = {'wwn': '0x600224806509d192'}
+        self.assertEqual(expected_ids,
+                         self.bdevp.get_unique_ids(blockdev))
+
     def test_get_unique_ids_ignores_empty_serial_values(self):
         """ BlockdevParser skips invalid ID_SERIAL_* values. """
         self.bdevp.blockdev_data['/dev/sda'] = {
@@ -549,6 +576,17 @@ class TestBlockdevParser(CiTestCase):
         }
         self.assertDictEqual(expected_dict,
                              self.bdevp.asdict(blockdev))
+
+    def test_blockdev_asdict_partition_omits_invalid_uuid(self):
+        """ BlockdevParser omits a GPT partition uuid the schema rejects. """
+        blockdev = self.bdevp.blockdev_data['/dev/sda1']
+        valid = '6347e694-3680-481f-b3b9-f13090855467'
+        for invalid in ['XXXXXXX-01', valid.upper(), valid + '-01',
+                        'x' + valid]:
+            blockdev['ID_PART_ENTRY_UUID'] = invalid
+            entry = self.bdevp.asdict(blockdev)
+            self.assertNotIn('uuid', entry, invalid)
+            self.assertEqual('partition-sda1', entry['id'])
 
     def test_blockdev_asdict_partition_with_name(self):
         """ BlockdevParser creates dictionary of DEVTYPE=partition. """
@@ -1519,5 +1557,111 @@ class TestSelectConfigs(CiTestCase):
         sc = {'id0': id0, 'id1': id1}
 
         self.assertEqual([id0], select_configs(sc, a=1, b=2))
+
+
+class TestExtractStorageConfigInvalidIds(CiTestCase):
+    """ An unusable optional identifier must not drop a disk or partition
+        and leave the items that depend on it dangling. """
+
+    def _probe_data(self):
+        disk = {
+            'DEVNAME': '/dev/sda',
+            'DEVPATH': ('/devices/pci0000:00/0000:00:01.1/ata1/host0/'
+                        'target0:0:0/0:0:0:0/block/sda'),
+            'DEVTYPE': 'disk',
+            'MAJOR': '8',
+            'MINOR': '0',
+            'ID_SERIAL': 'SERIAL123',
+            'ID_PART_TABLE_TYPE': 'gpt',
+            'attrs': {'size': '107374182400', 'ro': '0'},
+            'partitiontable': {
+                'label': 'gpt',
+                'id': '5d2ac2ec-8e1c-4bcb-9c4d-6e8b3c2b9d0e',
+                'device': '/dev/sda',
+                'unit': 'sectors',
+                'firstlba': 34,
+                'lastlba': 209715166,
+                'partitions': [{
+                    'node': '/dev/sda1',
+                    'start': 2048,
+                    'size': 209713119,
+                    'type': '0FC63DAF-8483-4772-8E79-3D69D8477DE4',
+                    'uuid': '4D2C9D1D-02AD-41DC-BFAD-F10FE81F4A2D',
+                }],
+            },
+        }
+        part = {
+            'DEVNAME': '/dev/sda1',
+            'DEVPATH': ('/devices/pci0000:00/0000:00:01.1/ata1/host0/'
+                        'target0:0:0/0:0:0:0/block/sda/sda1'),
+            'DEVTYPE': 'partition',
+            'MAJOR': '8',
+            'MINOR': '1',
+            'ID_PART_ENTRY_SCHEME': 'gpt',
+            'ID_PART_ENTRY_UUID': '4d2c9d1d-02ad-41dc-bfad-f10fe81f4a2d',
+            'ID_PART_ENTRY_TYPE': '0fc63daf-8483-4772-8e79-3d69d8477de4',
+            'attrs': {'size': '107373116928', 'ro': '0',
+                      'partition': '1', 'start': '2048'},
+        }
+        return {
+            'blockdev': {'/dev/sda': disk, '/dev/sda1': part},
+            'filesystem': {
+                '/dev/sda1': {
+                    'TYPE': 'ext4',
+                    'USAGE': 'filesystem',
+                    'UUID': 'b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e',
+                },
+            },
+            'mount': [
+                {'source': '/dev/sda1', 'target': '/', 'fstype': 'ext4',
+                 'options': 'rw,relatime'},
+            ],
+        }
+
+    def _extract_ids(self, probe_data):
+        # Use the default (non-strict) mode the installer uses: before the
+        # fix this raised "Invalid dep_id (partition-sda1) not in storage
+        # config" while merging.
+        extracted = storage_config.extract_storage_config(probe_data)
+        return {cfg['id']: cfg for cfg in extracted['storage']['config']}
+
+    @skipUnlessJsonSchema()
+    def test_partition_with_invalid_uuid_keeps_dependants(self):
+        """ LP: #2083924: a non-standard GPT PARTUUID is ignored. """
+        probe_data = self._probe_data()
+        probe_data['blockdev']['/dev/sda1']['ID_PART_ENTRY_UUID'] = (
+            'XXXXXXX-01')
+        config = self._extract_ids(probe_data)
+        self.assertCountEqual(
+            ['disk-sda', 'partition-sda1', 'format-partition-sda1',
+             'mount-partition-sda1'], config.keys())
+        self.assertNotIn('uuid', config['partition-sda1'])
+
+    @skipUnlessJsonSchema()
+    def test_disk_with_unrecognised_wwn_keeps_dependants(self):
+        """ A wwn the schema rejects is ignored, not the whole disk. """
+        probe_data = self._probe_data()
+        probe_data['blockdev']['/dev/sda']['ID_WWN'] = (
+            '3600224806509d192d362bf93d8cd70ed')
+        config = self._extract_ids(probe_data)
+        self.assertCountEqual(
+            ['disk-sda', 'partition-sda1', 'format-partition-sda1',
+             'mount-partition-sda1'], config.keys())
+        self.assertNotIn('wwn', config['disk-sda'])
+        self.assertEqual('SERIAL123', config['disk-sda']['serial'])
+
+    @skipUnlessJsonSchema()
+    def test_disk_with_valid_wwn_unchanged(self):
+        probe_data = self._probe_data()
+        probe_data['blockdev']['/dev/sda']['ID_WWN'] = '0x5000c500a1b2c3d4'
+        config = self._extract_ids(probe_data)
+        self.assertEqual('0x5000c500a1b2c3d4', config['disk-sda']['wwn'])
+
+    @skipUnlessJsonSchema()
+    def test_partition_with_valid_uuid_unchanged(self):
+        config = self._extract_ids(self._probe_data())
+        self.assertEqual('4d2c9d1d-02ad-41dc-bfad-f10fe81f4a2d',
+                         config['partition-sda1']['uuid'])
+
 
 # vi: ts=4 expandtab syntax=python
