@@ -913,7 +913,14 @@ class BlockdevParser(ProbertParser):
             if blockdev_data.get('ID_PART_ENTRY_SCHEME') == 'gpt':
                 part_uuid = blockdev_data.get('ID_PART_ENTRY_UUID')
                 if part_uuid is not None:
-                    entry['uuid'] = part_uuid
+                    # The uuid is optional and only informational; a value
+                    # that fails the schema would get the whole partition
+                    # (and so its format and mount) dropped (LP: #2083924).
+                    if re.fullmatch(schemas._uuid_pattern, part_uuid):
+                        entry['uuid'] = part_uuid
+                    else:
+                        LOG.warning('%s: ignoring invalid partition uuid %r',
+                                    devname, part_uuid)
 
             ptype = blockdev_data.get('ID_PART_ENTRY_TYPE')
             if ptype is not None:
