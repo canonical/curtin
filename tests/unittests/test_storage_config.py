@@ -439,6 +439,33 @@ class TestBlockdevParser(CiTestCase):
         self.assertEqual(expected_ids,
                          self.bdevp.get_unique_ids(blockdev))
 
+    def test_get_unique_ids_ignores_unrecognised_wwn_values(self):
+        """ BlockdevParser skips ID_WWN_* values the schema rejects. """
+        self.bdevp.blockdev_data['/dev/sda'] = {
+            'DEVTYPE': 'disk',
+            'DEVNAME': '/dev/sda',
+            'ID_SERIAL': '3600224806509d192d362bf93d8cd70ed',
+            'ID_WWN': '600224806509d192',
+            'ID_WWN_WITH_EXTENSION': '600224806509d192d362bf93d8cd70ed',
+        }
+        blockdev = self.bdevp.blockdev_data['/dev/sda']
+        expected_ids = {'serial': '3600224806509d192d362bf93d8cd70ed'}
+        self.assertEqual(expected_ids,
+                         self.bdevp.get_unique_ids(blockdev))
+
+    def test_get_unique_ids_falls_back_to_recognised_wwn(self):
+        """ BlockdevParser uses ID_WWN if ID_WWN_WITH_EXTENSION is bad. """
+        self.bdevp.blockdev_data['/dev/sda'] = {
+            'DEVTYPE': 'disk',
+            'DEVNAME': '/dev/sda',
+            'ID_WWN': '0x600224806509d192',
+            'ID_WWN_WITH_EXTENSION': 'naa.600224806509d192d362bf93d8cd70ed',
+        }
+        blockdev = self.bdevp.blockdev_data['/dev/sda']
+        expected_ids = {'wwn': '0x600224806509d192'}
+        self.assertEqual(expected_ids,
+                         self.bdevp.get_unique_ids(blockdev))
+
     def test_get_unique_ids_ignores_empty_serial_values(self):
         """ BlockdevParser skips invalid ID_SERIAL_* values. """
         self.bdevp.blockdev_data['/dev/sda'] = {
@@ -1534,6 +1561,26 @@ class TestExtractStorageConfigInvalidIds(CiTestCase):
             ['disk-sda', 'partition-sda1', 'format-partition-sda1',
              'mount-partition-sda1'], config.keys())
         self.assertNotIn('uuid', config['partition-sda1'])
+
+    @skipUnlessJsonSchema()
+    def test_disk_with_unrecognised_wwn_keeps_dependants(self):
+        """ A wwn the schema rejects is ignored, not the whole disk. """
+        probe_data = self._probe_data()
+        probe_data['blockdev']['/dev/sda']['ID_WWN'] = (
+            '3600224806509d192d362bf93d8cd70ed')
+        config = self._extract_ids(probe_data)
+        self.assertCountEqual(
+            ['disk-sda', 'partition-sda1', 'format-partition-sda1',
+             'mount-partition-sda1'], config.keys())
+        self.assertNotIn('wwn', config['disk-sda'])
+        self.assertEqual('SERIAL123', config['disk-sda']['serial'])
+
+    @skipUnlessJsonSchema()
+    def test_disk_with_valid_wwn_unchanged(self):
+        probe_data = self._probe_data()
+        probe_data['blockdev']['/dev/sda']['ID_WWN'] = '0x5000c500a1b2c3d4'
+        config = self._extract_ids(probe_data)
+        self.assertEqual('0x5000c500a1b2c3d4', config['disk-sda']['wwn'])
 
     @skipUnlessJsonSchema()
     def test_partition_with_valid_uuid_unchanged(self):
