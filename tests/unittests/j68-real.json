@@ -1,0 +1,220 @@
+{
+  "config": {
+    "install": {
+      "error_tarfile": "/var/log/installer/curtin-errors.tar",
+      "log_file": "/var/log/installer/curtin-install.log",
+      "log_file_append": true,
+      "resume_data": "/tmp/tmppi4v343g/resume-data.json",
+      "save_install_config": false,
+      "save_install_log": false,
+      "target": "/target",
+      "unmount": "disabled"
+    },
+    "storage": {
+      "config": [
+        {
+          "ptable": "msdos",
+          "serial": "QEMU_HARDDISK_J68-LAB",
+          "path": "/dev/sda",
+          "preserve": true,
+          "name": "",
+          "grub_device": true,
+          "id": "disk-sda",
+          "type": "disk"
+        },
+        {
+          "device": "disk-sda",
+          "size": 104857600,
+          "flag": "boot",
+          "number": 1,
+          "preserve": true,
+          "grub_device": false,
+          "offset": 1048576,
+          "partition_type": "0x7",
+          "path": "/dev/sda1",
+          "id": "partition-sda1",
+          "type": "partition"
+        },
+        {
+          "device": "disk-sda",
+          "size": 1129429598208,
+          "number": 2,
+          "preserve": true,
+          "grub_device": false,
+          "offset": 105906176,
+          "partition_type": "0x7",
+          "path": "/dev/sda2",
+          "id": "partition-sda2",
+          "type": "partition"
+        },
+        {
+          "device": "disk-sda",
+          "size": 358901350400,
+          "flag": "extended",
+          "number": 3,
+          "preserve": true,
+          "grub_device": false,
+          "offset": 1129535504384,
+          "partition_type": "0xf",
+          "path": "/dev/sda3",
+          "id": "partition-sda3",
+          "type": "partition"
+        },
+        {
+          "device": "disk-sda",
+          "size": 11863588864,
+          "number": 4,
+          "preserve": true,
+          "grub_device": false,
+          "offset": 1488436854784,
+          "partition_type": "0x7",
+          "path": "/dev/sda4",
+          "id": "partition-sda4",
+          "type": "partition"
+        },
+        {
+          "device": "disk-sda",
+          "size": 89728722432,
+          "wipe": "superblock",
+          "flag": "logical",
+          "number": 5,
+          "preserve": true,
+          "grub_device": false,
+          "offset": 1129536576000,
+          "partition_type": "0x83",
+          "path": "/dev/sda5",
+          "id": "partition-sda5",
+          "type": "partition"
+        },
+        {
+          "device": "disk-sda",
+          "size": 269170667008,
+          "flag": "logical",
+          "number": 6,
+          "preserve": true,
+          "grub_device": false,
+          "offset": 1219266187776,
+          "partition_type": "0x83",
+          "path": "/dev/sda6",
+          "id": "partition-sda6",
+          "type": "partition"
+        },
+        {
+          "fstype": "ext4",
+          "volume": "partition-sda5",
+          "preserve": false,
+          "id": "format-0",
+          "type": "format"
+        },
+        {
+          "path": "/",
+          "device": "format-0",
+          "id": "mount-0",
+          "type": "mount"
+        },
+        {
+          "fstype": "ext4",
+          "volume": "partition-sda6",
+          "preserve": true,
+          "id": "format-1",
+          "type": "format"
+        },
+        {
+          "path": "/home",
+          "device": "format-1",
+          "id": "mount-1",
+          "type": "mount"
+        }
+      ],
+      "device_map_path": "/var/log/installer/device-map.json",
+      "version": 2
+    }
+  },
+  "current": {
+    "label": "dos",
+    "id": "0x9ca9ce48",
+    "device": "/dev/sda",
+    "unit": "sectors",
+    "sectorsize": 512,
+    "partitions": [
+      {
+        "node": "/dev/sda1",
+        "start": 2048,
+        "size": 204800,
+        "type": "7",
+        "bootable": true
+      },
+      {
+        "node": "/dev/sda2",
+        "start": 206848,
+        "size": 2205917184,
+        "type": "7"
+      },
+      {
+        "node": "/dev/sda3",
+        "start": 2206124032,
+        "size": 700979200,
+        "type": "f"
+      },
+      {
+        "node": "/dev/sda4",
+        "start": 2907103232,
+        "size": 23171072,
+        "type": "7"
+      },
+      {
+        "node": "/dev/sda5",
+        "start": 2206126125,
+        "size": 175251411,
+        "type": "83"
+      },
+      {
+        "node": "/dev/sda6",
+        "start": 2381379273,
+        "size": 525723959,
+        "type": "83"
+      }
+    ]
+  },
+  "kernel": [
+    [
+      "sda1",
+      1,
+      1048576,
+      104857600
+    ],
+    [
+      "sda2",
+      2,
+      105906176,
+      1129429598208
+    ],
+    [
+      "sda3",
+      3,
+      1129535504384,
+      1024
+    ],
+    [
+      "sda4",
+      4,
+      1488436854784,
+      11863588864
+    ],
+    [
+      "sda5",
+      5,
+      1129536576000,
+      89728722432
+    ],
+    [
+      "sda6",
+      6,
+      1219266187776,
+      269170667008
+    ]
+  ],
+  "stderr": "Partition 5 does not start on physical sector boundary.\n        Partition 6 does not start on physical sector boundary.\n        Partition #1 contains a ntfs signature.\n        Partition #2 contains a ntfs signature.\n        Partition #4 contains a ntfs signature.\n        Partition #5 contains a ext4 signature.\n        No free sectors available.\n        Failed to add #6 partition: No space left on device\n        ",
+  "stdout": "Disk /dev/sda: 1.36 TiB, 1500301910016 bytes, 2930277168 sectors\n        Disk model: QEMU HARDDISK   \n        Units: sectors of 1 * 512 = 512 bytes\n        Sector size (logical/physical): 512 bytes / 4096 bytes\n        I/O size (minimum/optimal): 4096 bytes / 4096 bytes\n        Disklabel type: dos\n        Disk identifier: 0x9ca9ce48\n        \n        Old situation:\n        \n        Device          Start        End    Sectors\n        /dev/sda1        2048     206847     204800\n        /dev/sda2      206848 2206124031 2205917184\n        /dev/sda3  2206124032 2907103231  700979200\n        /dev/sda4  2907103232 2930274303   23171072\n        /dev/sda5  2206126125 2381377535  175251411\n        /dev/sda6  2381379273 2907103231  525723959\n        \n        Partition table entries are not in disk order.\n        \n        >>> Script header accepted.\n        >>> Script header accepted.\n        >>> Created a new DOS (MBR) disklabel with disk identifier 0x9ca9ce48.\n        /dev/sda1: Created a new partition 1 of type 'HPFS/NTFS/exFAT' and of size 100 MiB.\n        /dev/sda2: Created a new partition 2 of type 'HPFS/NTFS/exFAT' and of size 1 TiB.\n        /dev/sda3: Created a new partition 3 of type 'W95 Ext'd (LBA)' and of size 334.3 GiB.\n        /dev/sda4: Created a new partition 4 of type 'HPFS/NTFS/exFAT' and of size 11 GiB.\n        /dev/sda5: Created a new partition 5 of type 'Linux' and of size 83.6 GiB.\n        /dev/sda6: Leaving.\n        \n        ",
+  "exit_code": 1
+}

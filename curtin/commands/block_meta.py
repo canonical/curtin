@@ -73,6 +73,9 @@ CMD_ARGUMENTS = (
                         'choices': ['ext4', 'ext3'], 'default': None}),
      ('--umount', {'help': 'unmount any mounted filesystems before exit',
                    'action': 'store_true', 'default': False}),
+     ('--partition-preflight-only',
+      {'help': 'read-only DOS partition-table preflight; emit JSON',
+       'action': 'store_true', 'default': False}),
      ('--testmode', {'help': 'enable some test actions',
                      'action': 'store_true', 'default': False}),
      ('mode', {'help': 'meta-mode to use',
@@ -84,12 +87,31 @@ CMD_ARGUMENTS = (
 @logged_time("BLOCK_META")
 def block_meta(args):
     # main entry point for the block-meta command.
+    preview = getattr(args, 'partition_preflight_only', False)
     if args.testmode:
         state = {}
     else:
-        state = util.load_command_environment(strict=True)
+        state = util.load_command_environment(strict=not preview)
     cfg = config.load_command_config(args, state)
     dd_images = util.get_dd_images(cfg.get('sources', {}))
+
+    # Check before resolving wipe targets or clearing any storage holders.
+    custom = (bool(cfg.get('storage')) and not args.force_mode
+              or args.mode == CUSTOM)
+    if dd_images and not args.force_mode:
+        custom = False
+    if preview or (custom and (cfg.get('storage') or {}).get('version') == 2):
+        from curtin.commands.block_meta_preflight import run_preflight
+        if preview and not custom:
+            print(json.dumps(dict(
+                schema_version=1, scope='dos_partition_table',
+                diagnostics=[dict(status='not_checked',
+                                  code='not_custom_mode')])))
+            return 2
+        result = run_preflight(cfg, preview=preview)
+        if preview:
+            return result
+        args.preflight_preserve_devices = result
 
     # run clear holders on potential devices
     devices = args.devices
@@ -2316,6 +2338,8 @@ def meta_custom(args):
     stack_prefix = state.get('report_stack_prefix', '')
 
     context = BlockMetaContext(command_handlers)
+    context.preflight_preserve_devices = getattr(
+        args, 'preflight_preserve_devices', {})
 
     for item_id, command in storage_config_dict.items():
         handler = context.handlers.get(command['type'])
