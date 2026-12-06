@@ -372,6 +372,109 @@ class DOSPartTable(SFDiskPartTable):
         return entry
 
 
+def _unchanged_dos_table(disk, info, actions, table, current, partitions):
+    """Recognize a fully specified DOS table without rebuilding EBRs.
+
+    Compare the rendered intent with the on-disk description and the kernel's
+    partition numbers and geometry. Unknown or ambiguous data is not a no-op.
+    Partition-level wipe/format operations are independent of this decision.
+    """
+    if (not isinstance(table, DOSPartTable) or info.get('type') != 'disk'
+            or info.get('preserve') is not True or info.get('wipe')
+            or not actions or len(actions) != len(table.entries)):
+        return False
+    try:
+        if (set(current) - {'label', 'id', 'device', 'unit', 'sectorsize',
+                            'partitions'}
+                or current['label'] != 'dos' or current['unit'] != 'sectors'
+                or current.get('sectorsize') != table._sector_bytes
+                or os.path.realpath(current['device']) !=
+                os.path.realpath(disk)
+                or not re.fullmatch(r'0x[0-9a-fA-F]{8}', current['id'])
+                or table.label_id != current['id']):
+            return False
+        parts = current['partitions']
+        if len(parts) != len(actions) or len(partitions) != len(actions):
+            return False
+        by_node = {os.path.realpath(p['node']): p for p in parts}
+        by_number = {number: (kname, offset, size)
+                     for kname, number, offset, size in partitions}
+        if len(by_node) != len(parts) or len(by_number) != len(parts):
+            return False
+        seen = set()
+        for action, entry in zip(actions, table.entries):
+            if (action.get('preserve') is not True or action.get('resize')
+                    or action.get('number') != entry.number
+                    or entry.number in seen
+                    or int(util.human2bytes(action['offset'])) !=
+                    table.sectors2bytes(entry.start)
+                    or int(util.human2bytes(action['size'])) !=
+                    table.sectors2bytes(entry.size)
+                    or entry.start < 1 or entry.size < 1
+                    or entry.start + entry.size > 2**32
+                    or any(action.get(k) is not None for k in
+                           ('uuid', 'partition_name', 'attrs'))
+                    or entry.uuid is not None or entry.name is not None
+                    or entry.attrs is not None):
+                return False
+            seen.add(entry.number)
+            kname, offset, size = by_number[entry.number]
+            node = os.path.realpath(block.kname_to_path(kname))
+            part = by_node.pop(node)
+            if (set(part) - {'node', 'start', 'size', 'type', 'bootable'}
+                    or type(part['start']) is not int
+                    or type(part['size']) is not int
+                    or part['start'] != entry.start
+                    or part['size'] != entry.size
+                    or offset != table.sectors2bytes(entry.start)
+                    or not re.fullmatch(r'(?:0x)?[0-9a-fA-F]{1,2}',
+                                        entry.type or '')
+                    or not re.fullmatch(r'(?:0x)?[0-9a-fA-F]{1,2}',
+                                        part['type'])
+                    or int(entry.type, 16) != int(part['type'], 16)
+                    or int(entry.type, 16) == 0
+                    or part.get('bootable', False) is not
+                    bool(entry.bootable)):
+                return False
+            # Linux exposes the extended container as a tiny block device,
+            # not its full on-disk extent. Its size was compared above.
+            if (int(entry.type, 16) not in (0x05, 0x0f, 0x85)
+                    and size != table.sectors2bytes(entry.size)):
+                return False
+        if by_node:
+            return False
+        # Keep the no-op conservative even on sfdisk versions whose verify
+        # command accepts some malformed extended partition chains.
+        primary = sorted((e.start, e.start + e.size) for e in table.entries
+                         if e.number <= 4)
+        logical = sorted((e.start, e.start + e.size) for e in table.entries
+                         if e.number > 4)
+        extended = [e for e in table.entries
+                    if int(e.type, 16) in (0x05, 0x0f, 0x85)]
+        if (any(b > c for (_, b), (c, _) in zip(primary, primary[1:]))
+                or len(extended) > 1
+                or any(e.number > 4 for e in extended)):
+            return False
+        if logical:
+            if (len(extended) != 1
+                    or sorted(n for n in seen if n > 4) !=
+                    list(range(5, 5 + len(logical)))):
+                return False
+            ext = extended[0]
+            if (logical[0][0] <= ext.start
+                    or logical[-1][1] > ext.start + ext.size
+                    or any(b >= c for (_, b), (c, _) in
+                           zip(logical, logical[1:]))):
+                return False
+    except (AttributeError, KeyError, TypeError, ValueError, OSError):
+        return False
+    # Do not bypass the partition-table checks on an invalid existing table.
+    # Propagate verification errors rather than treating an invalid table as
+    # an unchanged one (or attempting an implicit repair).
+    util.subp(['sfdisk', '--verify', disk], capture=True)
+    return True
+
+
 def _find_part_info(sfdisk_info, offset):
     for part in sfdisk_info['partitions']:
         if part['start'] == offset:
@@ -521,7 +624,17 @@ def disk_handler_v2(info, storage_config, context):
             sfdisk_info = block.sfdisk_info(disk)
         table.preserve(sfdisk_info)
 
-    for kname, nr, offset, size in block.sysfs_partition_data(disk):
+    partitions = block.sysfs_partition_data(disk)
+    skip_table_write = _unchanged_dos_table(
+        disk, info, part_actions, table, sfdisk_info, partitions)
+    approved = getattr(context, 'preflight_preserve_devices', {}).get(
+        info['id'])
+    if approved is not None and (approved != disk or not skip_table_write):
+        raise RuntimeError('Previously verified DOS preservation no longer '
+                           'matches the current device or layout; refusing '
+                           'to reconstruct the partition table.')
+
+    for kname, nr, offset, size in partitions:
         offset_sectors = table.bytes2sectors(offset)
         resize = resizes.get(offset_sectors)
         if resize and resize['direction'] == 'down':
@@ -543,7 +656,10 @@ def disk_handler_v2(info, storage_config, context):
             LOG.debug('Wiping 1M on %s at offset %s', disk, offset)
             block.zero_file_at_offsets(disk, [offset], exclusive=False)
 
-    table.apply(disk)
+    if skip_table_write:
+        LOG.info('Preserving unchanged DOS partition table on %s', disk)
+    else:
+        table.apply(disk)
 
     for kname, number, offset, size in block.sysfs_partition_data(disk):
         offset_sectors = table.bytes2sectors(offset)
