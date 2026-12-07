@@ -144,6 +144,7 @@ def write_image_to_disk(source, dev):
         'dd-bz2': '| bzcat',
         'dd-gz': '| zcat',
         'dd-xz': '| xzcat',
+        'dd-zst': '| zstd -d -c',
         'dd-raw': ''
     }
     uri = source['uri']
