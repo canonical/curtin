@@ -561,6 +561,68 @@ class TestBlockMetaSimple(CiTestCase):
         self.mock_block_get_root_device.assert_called_with([devname],
                                                            paths=paths)
 
+    def _bmap_source(self, source_type='dd-raw', bmap_name=None, xml=None):
+        from .test_bmap import build_bmap
+        tmpdir = self.tmp_dir()
+        image_path = os.path.join(tmpdir, 'pc.img')
+        out_path = os.path.join(tmpdir, 'target')
+        image, good_xml = build_bmap(4096, 8 * 4096,
+                                     {0: b'A' * 4096, 3 * 4096: b'B' * 8192})
+        with open(image_path, 'wb') as fp:
+            fp.write(image)
+        with open(bmap_name or image_path + '.bmap', 'w') as fp:
+            fp.write(good_xml if xml is None else xml)
+        with open(out_path, 'wb') as fp:
+            fp.write(b'S' * len(image))
+        devname = "fakedisk1p1"
+        self.mock_block_get_dev_name_entry.return_value = (devname, out_path)
+        source = {'type': source_type, 'uri': 'file://' + image_path}
+        return source, devname, image, image_path, out_path
+
+    def _dd_calls(self):
+        return [c for c in self.mock_subp.call_args_list
+                if 'dd bs=4M' in str(c)]
+
+    def test_write_image_to_disk_bmap(self):
+        source, devname, image, _path, out_path = self._bmap_source()
+
+        block_meta.write_image_to_disk(source, devname)
+
+        with open(out_path, 'rb') as fp:
+            written = fp.read()
+        expected = bytearray(b'S' * len(image))
+        expected[0:4096] = image[0:4096]
+        expected[3 * 4096:5 * 4096] = image[3 * 4096:5 * 4096]
+        self.assertEqual(bytes(expected), written)
+        # the dd pipeline is skipped; partprobe and the settle loop still
+        # run, and the rootdev is still returned to meta_simple
+        self.assertEqual([], self._dd_calls())
+        self.mock_subp.assert_has_calls([call(['partprobe', out_path])])
+        paths = ["curtin", "system-data/var/lib/snapd", "snaps"]
+        self.mock_block_get_root_device.assert_called_with([devname],
+                                                           paths=paths)
+
+    def test_write_image_to_disk_bmap_corrupt_map_falls_back(self):
+        source, devname, _image, _path, out_path = self._bmap_source(
+            xml='<bmap version="2.0"><ImageSize>')
+        block_meta.write_image_to_disk(source, devname)
+        self.assertEqual(1, len(self._dd_calls()))
+        with open(out_path, 'rb') as fp:
+            self.assertEqual(b'S' * 8 * 4096, fp.read())
+
+    def test_write_image_to_disk_bmap_tar_falls_back(self):
+        source, devname, _image, _path, _out = self._bmap_source('dd-tgz')
+        block_meta.write_image_to_disk(source, devname)
+        self.assertEqual(1, len(self._dd_calls()))
+
+    def test_write_image_to_disk_bmap_remote_uri_uses_dd(self):
+        source, devname, _image, path, _out = self._bmap_source()
+        # a local file at the same path must not be used for a remote
+        # source
+        source['uri'] = 'http://myhost' + path
+        block_meta.write_image_to_disk(source, devname)
+        self.assertEqual(1, len(self._dd_calls()))
+
     def test_write_image_to_disk_ddzst(self):
         source = {
             'type': 'dd-zst',
