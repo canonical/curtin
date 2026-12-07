@@ -691,6 +691,42 @@ class TestHasPkgAvailable(CiTestCase):
                                 target=self.target)])
 
 
+class TestGetInstalledProvides(CiTestCase):
+
+    def setUp(self):
+        super(TestGetInstalledProvides, self).setUp()
+        self.target = paths.target_path('mytarget')
+
+    @mock.patch('curtin.distro.which')
+    @mock.patch('curtin.distro.subp')
+    def test_get_installed_provides(self, m_subp, m_which):
+        m_which.return_value = '/usr/bin/dpkg-query'
+        m_subp.return_value = ('\n'.join([
+            'ii \topenvswitch-switch (= 3.3)',
+            'hi \topenvswitch-common (= 3.3), libfoo:any',
+            'ii \tpython3-openvswitch (= 3.3) , mail-transport-agent',
+            'rc \tremoved-virtual',
+            'ii \t',
+            'malformed line without tab',
+        ]), '')
+        self.assertEqual(
+            {'openvswitch-switch', 'openvswitch-common', 'libfoo',
+             'python3-openvswitch', 'mail-transport-agent'},
+            distro.get_installed_provides(self.target))
+        m_which.assert_called_with('dpkg-query', target=self.target)
+        m_subp.assert_called_with(
+            ['dpkg-query', '--show', '--showformat',
+             '${db:Status-Abbrev}\t${Provides}\n'],
+            target=self.target, capture=True)
+
+    @mock.patch('curtin.distro.which')
+    @mock.patch('curtin.distro.subp')
+    def test_get_installed_provides_no_dpkg(self, m_subp, m_which):
+        m_which.return_value = None
+        self.assertEqual(set(), distro.get_installed_provides(self.target))
+        m_subp.assert_not_called()
+
+
 class TestGetArchitecture(CiTestCase):
 
     def setUp(self):

@@ -1473,9 +1473,18 @@ def install_missing_packages(cfg, target, osfamily=DISTROS.debian):
      }
     '''
     installed_packages = distro.get_installed_packages(target)
-    needed_packages = set([pkg for pkg in
-                           detect_required_packages(cfg, osfamily=osfamily)
-                           if pkg not in installed_packages])
+    provided_packages = set()
+    if osfamily == DISTROS.debian:
+        provided_packages = distro.get_installed_provides(target)
+    needed_packages = set()
+    for pkg in detect_required_packages(cfg, osfamily=osfamily):
+        if pkg in installed_packages:
+            continue
+        if pkg in provided_packages:
+            LOG.debug("Skipping install of %s, provided by an installed "
+                      "package.", pkg)
+            continue
+        needed_packages.add(pkg)
 
     arch_packages = {
         's390x': [('s390-tools', 'zipl')],
