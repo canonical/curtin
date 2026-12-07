@@ -11,7 +11,8 @@ import tempfile
 import time
 from collections import OrderedDict, namedtuple
 
-from curtin import block, compat, config, distro, paths, storage_actions, util
+from curtin import (block, bmap, compat, config, distro, paths,
+                    storage_actions, util)
 from curtin.block import (bcache, btrfs, clear_holders, dasd, iscsi, lvm,
                           mdadm, mkfs, multipath, schemas, zfs)
 from curtin.log import LOG, logged_time
@@ -131,6 +132,34 @@ def logtime(msg, func, *args, **kwargs):
         return func(*args, **kwargs)
 
 
+def _write_image_bmap(source, path, devnode):
+    """Write a local dd image using the bmap block map next to it.
+
+    Return False, without touching devnode, when there is no usable map
+    or the source cannot be streamed, so the caller writes the full
+    image instead. Once writing has started, errors are fatal."""
+    if not source['uri'].startswith('file://'):
+        return False
+    bmap_path = bmap.find_bmap(path)
+    if bmap_path is None:
+        return False
+    decompress = bmap.stream_cmd(source['type'])
+    if decompress is None:
+        LOG.warning('bmap %s accompanies a %s source, which cannot be '
+                    'streamed; writing the full image instead',
+                    bmap_path, source['type'])
+        return False
+    try:
+        block_map = bmap.parse(bmap_path)
+    except bmap.BmapError as err:
+        LOG.warning('%s; writing the full image instead', err)
+        return False
+    LOG.info('bmap %s found: writing only mapped ranges; unmapped ranges '
+             'of %s are left unspecified', bmap_path, devnode)
+    bmap.write_image(path, block_map, devnode, decompress)
+    return True
+
+
 def write_image_to_disk(source, dev):
     """
     Write disk image to block device
@@ -144,6 +173,7 @@ def write_image_to_disk(source, dev):
         'dd-bz2': '| bzcat',
         'dd-gz': '| zcat',
         'dd-xz': '| xzcat',
+        'dd-zst': '| zstd -d -c',
         'dd-raw': ''
     }
     uri = source['uri']
@@ -153,10 +183,11 @@ def write_image_to_disk(source, dev):
     else:
         fetch = 'wget "$1" --progress=dot:mega -O - '
     (devname, devnode) = block.get_dev_name_entry(dev)
-    util.subp(args=[
-        'sh', '-c',
-        fetch + extractor[source['type']] + ' | dd bs=4M of="$2"',
-        '--', uri, devnode])
+    if not _write_image_bmap(source, uri, devnode):
+        util.subp(args=[
+            'sh', '-c',
+            fetch + extractor[source['type']] + ' | dd bs=4M of="$2"',
+            '--', uri, devnode])
     util.subp(['partprobe', devnode])
 
     for i in range(3):
