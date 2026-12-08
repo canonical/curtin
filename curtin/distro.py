@@ -640,6 +640,31 @@ def get_installed_packages(target=None):
     return pkgs_inst
 
 
+def get_installed_provides(target=None):
+    if not which('dpkg-query', target=target):
+        return set()
+
+    (out, _) = subp(['dpkg-query', '--show', '--showformat',
+                     '${db:Status-Abbrev}\t${Provides}\n'],
+                    target=target, capture=True)
+
+    provides = set()
+    for line in out.splitlines():
+        try:
+            (state, provides_field) = line.split('\t', 1)
+        except ValueError:
+            continue
+        if not (state.startswith("hi") or state.startswith("ii")):
+            continue
+        for entry in provides_field.split(','):
+            name = entry.strip().split(' ', 1)[0].split('(', 1)[0]
+            name = re.sub(":.*", "", name).strip()
+            if name:
+                provides.add(name)
+
+    return provides
+
+
 def has_pkg_installed(pkg, target=None):
     try:
         out, _ = subp(['dpkg-query', '--show', '--showformat',
