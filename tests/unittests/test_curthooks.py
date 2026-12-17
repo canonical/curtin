@@ -455,7 +455,7 @@ class TestInstallMissingPkgs(CiTestCase):
         curthooks.install_missing_packages(
             self._ovs_bridge_cfg(), target=target,
             osfamily=distro.DISTROS.redhat)
-        self.assertEqual(0, self.mock_get_provided_packages.call_count)
+        self.mock_get_provided_packages.assert_not_called()
         self.mock_install_packages.assert_called_with(
             ['openvswitch-switch'], target=target,
             osfamily=distro.DISTROS.redhat)
