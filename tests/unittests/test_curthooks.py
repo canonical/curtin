@@ -389,6 +389,8 @@ class TestInstallMissingPkgs(CiTestCase):
         self.add_patch('curtin.distro.get_architecture', 'mock_arch')
         self.add_patch('curtin.distro.get_installed_packages',
                        'mock_get_installed_packages')
+        self.add_patch('curtin.distro.get_provided_packages',
+                       'mock_get_provided_packages')
         self.add_patch('curtin.util.load_command_environment',
                        'mock_load_cmd_evn')
         self.add_patch('curtin.util.which', 'mock_which')
@@ -401,6 +403,117 @@ class TestInstallMissingPkgs(CiTestCase):
         self.mock_osfamily.return_value = self.distro_family
         self.mock_uefi.return_value = False
         self.mock_haspkg.return_value = False
+        self.mock_get_installed_packages.return_value = set()
+        self.mock_get_provided_packages.return_value = set()
+
+    def _ovs_bridge_cfg(self):
+        return {
+            'network': {
+                'version': 2,
+                'bridges': {
+                    'br0': {
+                        'interfaces': ['eth0', 'eth1'],
+                        'openvswitch': {},
+                    },
+                },
+            },
+        }
+
+    @patch.object(events, 'ReportEventStack')
+    def test_install_packages_ovs_bridge_installs_openvswitch(self,
+                                                              mock_events):
+        self.mock_machine.return_value = 'x86_64'
+        self.mock_get_installed_packages.return_value = {'netplan.io'}
+        target = "not-a-real-target"
+        curthooks.install_missing_packages(
+            self._ovs_bridge_cfg(), target=target,
+            osfamily=self.distro_family)
+        self.mock_install_packages.assert_called_with(
+            ['openvswitch-switch'], target=target,
+            osfamily=self.distro_family)
+
+    @patch.object(events, 'ReportEventStack')
+    def test_install_packages_skips_package_provided_by_installed(
+            self, mock_events):
+        self.mock_machine.return_value = 'x86_64'
+        self.mock_get_installed_packages.return_value = {
+            'netplan.io', 'vendor-openvswitch-switch'}
+        self.mock_get_provided_packages.return_value = {
+            'openvswitch-switch'}
+        target = "not-a-real-target"
+        curthooks.install_missing_packages(
+            self._ovs_bridge_cfg(), target=target,
+            osfamily=self.distro_family)
+        self.mock_get_provided_packages.assert_called_with(target)
+        self.assertEqual([], self.mock_install_packages.call_args_list)
+
+    @patch.object(events, 'ReportEventStack')
+    def test_install_packages_mixed_provided_and_missing(
+            self, mock_events):
+        self.mock_machine.return_value = 'x86_64'
+        # no netplan.io installed, so bridge-utils is not filtered out;
+        # openvswitch-switch is provided by an installed vendor package
+        # while bridge-utils is missing and must be installed
+        self.mock_get_installed_packages.return_value = {
+            'vendor-openvswitch-switch'}
+        self.mock_get_provided_packages.return_value = {
+            'openvswitch-switch'}
+        target = "not-a-real-target"
+        curthooks.install_missing_packages(
+            self._ovs_bridge_cfg(), target=target,
+            osfamily=self.distro_family)
+        self.mock_install_packages.assert_called_with(
+            ['bridge-utils'], target=target, osfamily=self.distro_family)
+
+    @patch.object(events, 'ReportEventStack')
+    def test_install_packages_mixed_installed_provided_and_missing(
+            self, mock_events):
+        self.mock_machine.return_value = 'x86_64'
+        cfg = {
+            'network': {
+                'version': 2,
+                'bridges': {
+                    'br0': {
+                        'interfaces': ['eth0', 'eth1'],
+                        'openvswitch': {},
+                    },
+                },
+            },
+            'storage': {
+                'version': 1,
+                'config': [{
+                    'id': 'rpool',
+                    'type': 'zpool',
+                    'pool': 'rpool',
+                }]
+            },
+        }
+        # bridge-utils is already installed, openvswitch-switch and
+        # zfsutils-linux are provided by installed vendor packages, and
+        # only zfs-initramfs is missing
+        self.mock_get_installed_packages.return_value = {
+            'bridge-utils', 'vendor-openvswitch-switch',
+            'vendor-zfsutils-linux', 'initramfs-tools'}
+        self.mock_get_provided_packages.return_value = {
+            'openvswitch-switch', 'zfsutils-linux'}
+        target = "not-a-real-target"
+        curthooks.install_missing_packages(
+            cfg, target=target, osfamily=self.distro_family)
+        self.mock_install_packages.assert_called_with(
+            ['zfs-initramfs'], target=target, osfamily=self.distro_family)
+
+    @patch.object(events, 'ReportEventStack')
+    def test_install_packages_provides_not_consulted_on_redhat(
+            self, mock_events):
+        self.mock_machine.return_value = 'x86_64'
+        target = "not-a-real-target"
+        curthooks.install_missing_packages(
+            self._ovs_bridge_cfg(), target=target,
+            osfamily=distro.DISTROS.redhat)
+        self.mock_get_provided_packages.assert_not_called()
+        self.mock_install_packages.assert_called_with(
+            ['openvswitch-switch'], target=target,
+            osfamily=distro.DISTROS.redhat)
 
     @patch.object(events, 'ReportEventStack')
     def test_install_packages_s390x(self, mock_events):
