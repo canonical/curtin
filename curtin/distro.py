@@ -640,7 +640,7 @@ def get_installed_packages(target=None):
     return pkgs_inst
 
 
-def get_installed_provides(target=None):
+def get_provided_packages(target=None):
     if not which('dpkg-query', target=target):
         return set()
 

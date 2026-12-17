@@ -712,7 +712,7 @@ class TestGetInstalledProvides(CiTestCase):
         self.assertEqual(
             {'openvswitch-switch', 'openvswitch-common', 'libfoo',
              'python3-openvswitch', 'mail-transport-agent'},
-            distro.get_installed_provides(self.target))
+            distro.get_provided_packages(self.target))
         m_which.assert_called_with('dpkg-query', target=self.target)
         m_subp.assert_called_with(
             ['dpkg-query', '--show', '--showformat',
@@ -723,7 +723,7 @@ class TestGetInstalledProvides(CiTestCase):
     @mock.patch('curtin.distro.subp')
     def test_get_installed_provides_no_dpkg(self, m_subp, m_which):
         m_which.return_value = None
-        self.assertEqual(set(), distro.get_installed_provides(self.target))
+        self.assertEqual(set(), distro.get_provided_packages(self.target))
         m_subp.assert_not_called()
 
 

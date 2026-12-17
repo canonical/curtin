@@ -1475,7 +1475,7 @@ def install_missing_packages(cfg, target, osfamily=DISTROS.debian):
     installed_packages = distro.get_installed_packages(target)
     provided_packages = set()
     if osfamily == DISTROS.debian:
-        provided_packages = distro.get_installed_provides(target)
+        provided_packages = distro.get_provided_packages(target)
     needed_packages = set()
     for pkg in detect_required_packages(cfg, osfamily=osfamily):
         if pkg in installed_packages:

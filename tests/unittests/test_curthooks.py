@@ -683,8 +683,8 @@ class TestInstallMissingPkgs(CiTestCase):
         self.add_patch('curtin.distro.get_architecture', 'mock_arch')
         self.add_patch('curtin.distro.get_installed_packages',
                        'mock_get_installed_packages')
-        self.add_patch('curtin.distro.get_installed_provides',
-                       'mock_get_installed_provides')
+        self.add_patch('curtin.distro.get_provided_packages',
+                       'mock_get_provided_packages')
         self.add_patch('curtin.util.load_command_environment',
                        'mock_load_cmd_evn')
         self.add_patch('curtin.util.which', 'mock_which')
@@ -698,7 +698,7 @@ class TestInstallMissingPkgs(CiTestCase):
         self.mock_uefi.return_value = False
         self.mock_haspkg.return_value = False
         self.mock_get_installed_packages.return_value = set()
-        self.mock_get_installed_provides.return_value = set()
+        self.mock_get_provided_packages.return_value = set()
 
     def _ovs_bridge_cfg(self):
         return {
@@ -732,13 +732,13 @@ class TestInstallMissingPkgs(CiTestCase):
         self.mock_machine.return_value = 'x86_64'
         self.mock_get_installed_packages.return_value = {
             'netplan.io', 'vendor-openvswitch-switch'}
-        self.mock_get_installed_provides.return_value = {
+        self.mock_get_provided_packages.return_value = {
             'openvswitch-switch'}
         target = "not-a-real-target"
         curthooks.install_missing_packages(
             self._ovs_bridge_cfg(), target=target,
             osfamily=self.distro_family)
-        self.mock_get_installed_provides.assert_called_with(target)
+        self.mock_get_provided_packages.assert_called_with(target)
         self.assertEqual([], self.mock_install_packages.call_args_list)
 
     @patch.object(events, 'ReportEventStack')
@@ -749,7 +749,7 @@ class TestInstallMissingPkgs(CiTestCase):
         curthooks.install_missing_packages(
             self._ovs_bridge_cfg(), target=target,
             osfamily=distro.DISTROS.redhat)
-        self.assertEqual(0, self.mock_get_installed_provides.call_count)
+        self.assertEqual(0, self.mock_get_provided_packages.call_count)
         self.mock_install_packages.assert_called_with(
             ['openvswitch-switch'], target=target,
             osfamily=distro.DISTROS.redhat)
