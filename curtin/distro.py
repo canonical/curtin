@@ -544,8 +544,9 @@ def get_provided_packages(target=None):
             continue
         if not (state.startswith("hi") or state.startswith("ii")):
             continue
+        # entries look like: 'name', 'name:any' or 'name (= 1.2.3)'
         for entry in provides_field.split(','):
-            name = entry.strip().split(' ', 1)[0].split('(', 1)[0]
+            name = entry.strip().split(' ', 1)[0]
             name = re.sub(":.*", "", name).strip()
             if name:
                 provides.add(name)
