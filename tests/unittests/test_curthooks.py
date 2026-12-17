@@ -742,6 +742,61 @@ class TestInstallMissingPkgs(CiTestCase):
         self.assertEqual([], self.mock_install_packages.call_args_list)
 
     @patch.object(events, 'ReportEventStack')
+    def test_install_packages_mixed_provided_and_missing(
+            self, mock_events):
+        self.mock_machine.return_value = 'x86_64'
+        # no netplan.io installed, so bridge-utils is not filtered out;
+        # openvswitch-switch is provided by an installed vendor package
+        # while bridge-utils is missing and must be installed
+        self.mock_get_installed_packages.return_value = {
+            'vendor-openvswitch-switch'}
+        self.mock_get_provided_packages.return_value = {
+            'openvswitch-switch'}
+        target = "not-a-real-target"
+        curthooks.install_missing_packages(
+            self._ovs_bridge_cfg(), target=target,
+            osfamily=self.distro_family)
+        self.mock_install_packages.assert_called_with(
+            ['bridge-utils'], target=target, osfamily=self.distro_family)
+
+    @patch.object(events, 'ReportEventStack')
+    def test_install_packages_mixed_installed_provided_and_missing(
+            self, mock_events):
+        self.mock_machine.return_value = 'x86_64'
+        cfg = {
+            'network': {
+                'version': 2,
+                'bridges': {
+                    'br0': {
+                        'interfaces': ['eth0', 'eth1'],
+                        'openvswitch': {},
+                    },
+                },
+            },
+            'storage': {
+                'version': 1,
+                'config': [{
+                    'id': 'rpool',
+                    'type': 'zpool',
+                    'pool': 'rpool',
+                }]
+            },
+        }
+        # bridge-utils is already installed, openvswitch-switch and
+        # zfsutils-linux are provided by installed vendor packages, and
+        # only zfs-initramfs is missing
+        self.mock_get_installed_packages.return_value = {
+            'bridge-utils', 'vendor-openvswitch-switch',
+            'vendor-zfsutils-linux', 'initramfs-tools'}
+        self.mock_get_provided_packages.return_value = {
+            'openvswitch-switch', 'zfsutils-linux'}
+        target = "not-a-real-target"
+        curthooks.install_missing_packages(
+            cfg, target=target, osfamily=self.distro_family)
+        self.mock_install_packages.assert_called_with(
+            ['zfs-initramfs'], target=target, osfamily=self.distro_family)
+
+    @patch.object(events, 'ReportEventStack')
     def test_install_packages_provides_not_consulted_on_redhat(
             self, mock_events):
         self.mock_machine.return_value = 'x86_64'
