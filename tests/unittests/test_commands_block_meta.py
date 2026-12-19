@@ -14,6 +14,7 @@ from curtin import paths, util
 from curtin.block import dasd
 from curtin.commands import block_meta, block_meta_v2
 
+from . import test_util
 from .helpers import CiTestCase
 
 
@@ -560,6 +561,33 @@ class TestBlockMetaSimple(CiTestCase):
         self.mock_block_get_root_device.assert_called_with([devname],
                                                            paths=paths)
 
+    def test_write_image_to_disk_ddzst(self):
+        source = {
+            'type': 'dd-zst',
+            'uri': 'http://myhost/curtin-unittest-dd.zst'
+        }
+        devname = "fakedisk1p1"
+        devnode = "/dev/" + devname
+        self.mock_block_get_dev_name_entry.return_value = (devname, devnode)
+
+        block_meta.write_image_to_disk(source, devname)
+
+        write = [
+            'sh', '-c',
+            'wget "$1" --progress=dot:mega -O - | zstd -d -c | '
+            'dd bs=4M of="$2"',
+            '--', source['uri'], devnode,
+            ]
+        self.mock_block_get_dev_name_entry.assert_called_with(devname)
+        self.mock_subp.assert_has_calls([call(args=write),
+                                         call(['partprobe', devnode]),
+                                         call(['udevadm', 'trigger', devnode]),
+                                         call(['udevadm', 'settle']),
+                                         call(['udevadm', 'settle'])])
+        paths = ["curtin", "system-data/var/lib/snapd", "snaps"]
+        self.mock_block_get_root_device.assert_called_with([devname],
+                                                           paths=paths)
+
     def test_write_image_to_disk_ddrawfile(self):
         source = {
             'type': 'dd-raw',
@@ -585,6 +613,42 @@ class TestBlockMetaSimple(CiTestCase):
         paths = ["curtin", "system-data/var/lib/snapd", "snaps"]
         self.mock_block_get_root_device.assert_called_with([devname],
                                                            paths=paths)
+
+    def test_write_image_to_disk_ddzst_file(self):
+        """The source form subiquity builds from a catalog entry of type
+        "dd-zst:file" is read with cat, not wget, and zstd-decoded."""
+        source = util.sanitize_source('dd-zst:file:///cdrom/pc.img.zst')
+        self.assertEqual(
+            {'type': 'dd-zst', 'uri': 'file:///cdrom/pc.img.zst'}, source)
+        devname = "fakedisk1p1"
+        devnode = "/dev/" + devname
+        self.mock_block_get_dev_name_entry.return_value = (devname, devnode)
+
+        block_meta.write_image_to_disk(source, devname)
+
+        write = [
+            'sh', '-c',
+            'cat "$1"| zstd -d -c | dd bs=4M of="$2"',
+            '--', '/cdrom/pc.img.zst', devnode,
+            ]
+        self.mock_subp.assert_has_calls([call(args=write)])
+
+    def test_write_image_to_disk_handles_every_dd_type(self):
+        """Every dd-* type sanitize_source() accepts has an extractor:
+        the two lists are maintained by hand, and a type missing from
+        the extractor map passes sanitize_source() and then fails the
+        install with a KeyError after the disk has been cleared."""
+        dd_types = [t for t in test_util.TestSanitizeSource.supported
+                    if t.startswith('dd-')]
+        self.assertIn('dd-zst', dd_types)
+        devname = "fakedisk1p1"
+        devnode = "/dev/" + devname
+        self.mock_block_get_dev_name_entry.return_value = (devname, devnode)
+        for stype in dd_types:
+            with self.subTest(stype=stype):
+                source = util.sanitize_source(stype + ':http://h/img')
+                self.assertEqual(stype, source['type'])
+                block_meta.write_image_to_disk(source, devname)
 
     @patch('curtin.commands.block_meta.meta_clear')
     @patch('curtin.commands.block_meta.write_image_to_disk')
