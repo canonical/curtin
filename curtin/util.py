@@ -290,6 +290,11 @@ def subp(*args, **kwargs):
         a list of times to sleep in between retries.  After each failure
         subp will sleep for N seconds and then try again.  A value of [1, 3]
         means to run, sleep 1, run, sleep 3, run and then return exit code.
+    :param retry_timeout:
+        optional maximum total elapsed time (in seconds) allowed across
+        retries.  If a failed attempt reaches or would exceed retry_timeout
+        after sleeping, subp raises ProcessExecutionError immediately instead
+        of continuing to retry.  Default is None (no time limit).
     :param target:
         run the command as 'chroot target <args>'
     :param unshare_pid:
@@ -316,10 +321,16 @@ def subp(*args, **kwargs):
             # allow retries=None
             retries = []
 
+    retry_timeout = kwargs.pop("retry_timeout", None)
+    if retry_timeout is not None and retry_timeout < 0:
+        raise ValueError("retry_timeout must be non-negative")
+
     if args:
         cmd = args[0]
     if 'args' in kwargs:
         cmd = kwargs['args']
+
+    start_time = time.monotonic() if retry_timeout is not None else None
 
     # Retry with waits between the retried command.
     for num, wait in enumerate(retries):
@@ -328,6 +339,14 @@ def subp(*args, **kwargs):
         except ProcessExecutionError as e:
             LOG.debug("try %s: command %s failed, rc: %s", num,
                       cmd, e.exit_code)
+            if retry_timeout is not None:
+                elapsed = time.monotonic() - start_time
+                if elapsed >= retry_timeout or (elapsed + wait) > retry_timeout:
+                    LOG.warning(
+                        "command %s failed after %.1fs (retry_timeout=%ss); "
+                        "skipping remaining retries",
+                        cmd, elapsed, retry_timeout)
+                    raise
             time.sleep(wait)
     # Final try without needing to wait or catch the error. If this
     # errors here then it will be raised to the caller.

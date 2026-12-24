@@ -187,7 +187,10 @@ def _lsb_release(target=None):
     return data
 
 
-def apt_update(target=None, env=None):
+DEFAULT_APT_RETRY_TIMEOUT = 60
+
+
+def apt_update(target=None, env=None, retry_timeout=DEFAULT_APT_RETRY_TIMEOUT):
     LOG.debug("Updating apt sources in %s", target)
     if env is None:
         env = os.environ.copy()
@@ -209,7 +212,8 @@ def apt_update(target=None, env=None):
 
         # do not using 'run_apt_command' so we can use 'retries' to subp
         with ChrootableTarget(target, allow_daemons=True) as inchroot:
-            inchroot.subp(update_cmd, env=env, retries=(1, 2, 3))
+            inchroot.subp(update_cmd, env=env, retries=(1, 2, 3),
+                          retry_timeout=retry_timeout)
     finally:
         for fname, perms in restore_perms:
             os.chmod(fname, perms)

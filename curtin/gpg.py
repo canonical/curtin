@@ -21,12 +21,15 @@ def export_armour(key):
     return armour
 
 
-def recv_key(key, keyserver, retries=None):
+def recv_key(key, keyserver, retries=None, retry_timeout=None):
     """Receive gpg key from the specified keyserver"""
     LOG.debug('Receive gpg key "%s"', key)
+    subp_kwargs = {'capture': True, 'retries': retries}
+    if retry_timeout is not None:
+        subp_kwargs['retry_timeout'] = retry_timeout
     try:
         util.subp(["gpg", "--keyserver", keyserver, "--recv", key],
-                  capture=True, retries=retries)
+                  **subp_kwargs)
     except util.ProcessExecutionError as error:
         raise ValueError(('Failed to import key "%s" '
                           'from server "%s" - error %s') %
@@ -42,12 +45,16 @@ def delete_key(key):
         LOG.warning('Failed delete key "%s": %s', key, error)
 
 
-def getkeybyid(keyid, keyserver='keyserver.ubuntu.com', retries=None):
+def getkeybyid(keyid, keyserver='keyserver.ubuntu.com', retries=None,
+               retry_timeout=None):
     """get gpg keyid from keyserver"""
     armour = export_armour(keyid)
     if not armour:
+        recv_kwargs = {'keyserver': keyserver, 'retries': retries}
+        if retry_timeout is not None:
+            recv_kwargs['retry_timeout'] = retry_timeout
         try:
-            recv_key(keyid, keyserver=keyserver, retries=retries)
+            recv_key(keyid, **recv_kwargs)
             armour = export_armour(keyid)
         except ValueError:
             LOG.exception('Failed to obtain gpg key %s', keyid)

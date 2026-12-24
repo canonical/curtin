@@ -490,10 +490,11 @@ class TestAptSourceConfig(CiTestCase):
                                       aa_repo_match=self.matcher)
 
         keycfg = cfg[self.aptlistfile]
-        mockgetkey.assert_called_with(keycfg['keyid'],
-                                      keycfg.get('keyserver',
-                                                 'keyserver.ubuntu.com'),
-                                      retries=(1, 2, 5, 10))
+        mockgetkey.assert_called_with(
+            keycfg['keyid'],
+            keycfg.get('keyserver', 'keyserver.ubuntu.com'),
+            retries=(1, 2, 5, 10),
+            retry_timeout=apt_config.DEFAULT_APT_RETRY_TIMEOUT)
         mockkey.assert_called_with(self.aptlistfile, expectedkey, self.target)
 
         # filename should be ignored on key only
@@ -541,8 +542,10 @@ class TestAptSourceConfig(CiTestCase):
                 self._add_apt_sources(cfg, self.target, template_params=params,
                                       aa_repo_match=self.matcher)
 
-        mockgetkey.assert_called_with('03683F77', 'test.random.com',
-                                      retries=(1, 2, 5, 10))
+        mockgetkey.assert_called_with(
+            '03683F77', 'test.random.com',
+            retries=(1, 2, 5, 10),
+            retry_timeout=apt_config.DEFAULT_APT_RETRY_TIMEOUT)
         mockadd.assert_called_with(self.aptlistfile, 'fakekey', self.target)
 
         # filename should be ignored on key only
@@ -559,9 +562,11 @@ class TestAptSourceConfig(CiTestCase):
         with mock.patch("curtin.util.subp") as mockobj:
             self._add_apt_sources(cfg, self.target, template_params=params,
                                   aa_repo_match=self.matcher)
-        mockobj.assert_any_call(['add-apt-repository',
-                                 'ppa:smoser/cloud-init-test'],
-                                retries=(1, 2, 5, 10), target=self.target)
+        mockobj.assert_any_call(
+            ['add-apt-repository', 'ppa:smoser/cloud-init-test'],
+            retries=(1, 2, 5, 10),
+            retry_timeout=apt_config.DEFAULT_APT_RETRY_TIMEOUT,
+            target=self.target)
 
         # adding ppa should ignore filename (uses add-apt-repository)
         self.assertFalse(os.path.isfile(
@@ -580,11 +585,17 @@ class TestAptSourceConfig(CiTestCase):
             self._add_apt_sources(cfg, self.target, template_params=params,
                                   aa_repo_match=self.matcher)
         calls = [call(['add-apt-repository', 'ppa:smoser/cloud-init-test'],
-                      retries=(1, 2, 5, 10), target=self.target),
+                      retries=(1, 2, 5, 10),
+                      retry_timeout=apt_config.DEFAULT_APT_RETRY_TIMEOUT,
+                      target=self.target),
                  call(['add-apt-repository', 'ppa:smoser/cloud-init-test2'],
-                      retries=(1, 2, 5, 10), target=self.target),
+                      retries=(1, 2, 5, 10),
+                      retry_timeout=apt_config.DEFAULT_APT_RETRY_TIMEOUT,
+                      target=self.target),
                  call(['add-apt-repository', 'ppa:smoser/cloud-init-test3'],
-                      retries=(1, 2, 5, 10), target=self.target)]
+                      retries=(1, 2, 5, 10),
+                      retry_timeout=apt_config.DEFAULT_APT_RETRY_TIMEOUT,
+                      target=self.target)]
         mockobj.assert_has_calls(calls, any_order=True)
 
         # adding ppa should ignore all filenames (uses add-apt-repository)
