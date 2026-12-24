@@ -28,6 +28,7 @@ from .log import LOG
 error = urllib_error
 
 DEFAULT_HEADERS = {'User-Agent': 'Curtin/' + version.version_string()}
+DEFAULT_TIMEOUT = 30
 
 
 class _ReRaisedException(Exception):
@@ -41,12 +42,12 @@ class _ReRaisedException(Exception):
 class UrlReader(object):
     fp = None
 
-    def __init__(self, url, headers=None, data=None):
+    def __init__(self, url, headers=None, data=None, timeout=DEFAULT_TIMEOUT):
         headers = _get_headers(headers)
         self.url = url
         try:
             req = urllib_request.Request(url=url, data=data, headers=headers)
-            self.fp = urllib_request.urlopen(req)
+            self.fp = urllib_request.urlopen(req, timeout=timeout)
         except urllib_error.HTTPError as exc:
             raise UrlError(exc, code=exc.code, headers=exc.headers, url=url,
                            reason=exc.reason)
@@ -82,7 +83,8 @@ class UrlReader(object):
         self.close()
 
 
-def download(url, path, reporthook=None, data=None, retries=0, retry_delay=3):
+def download(url, path, reporthook=None, data=None, retries=0, retry_delay=3,
+             timeout=None):
     """Download url to path.
 
     reporthook is compatible with py3 urllib.request.urlretrieve.
@@ -90,6 +92,7 @@ def download(url, path, reporthook=None, data=None, retries=0, retry_delay=3):
 
     buflen = 8192
     attempts = 0
+    reader_kwargs = {} if timeout is None else {'timeout': timeout}
 
     while True:
         wfp = open(path, "wb")
@@ -98,7 +101,7 @@ def download(url, path, reporthook=None, data=None, retries=0, retry_delay=3):
             blocknum = 0
             fsize = 0
             start = time.time()
-            with UrlReader(url) as rfp:
+            with UrlReader(url, **reader_kwargs) as rfp:
                 if reporthook:
                     reporthook(blocknum, buflen, rfp.size)
 
@@ -117,12 +120,13 @@ def download(url, path, reporthook=None, data=None, retries=0, retry_delay=3):
                       fsize / timedelta / 1024 / 1024)
             return path, rfp.info
         except UrlError as e:
-            # retry on internal server errors up to "retries #"
-            if (e.code < 500 or attempts >= retries):
+            # retry on internal server errors (5xx) or non-HTTP errors
+            # up to "retries #"
+            if (e.code is not None and e.code < 500) or attempts >= retries:
                 raise e
             LOG.debug("Current download failed with error: %s. Retrying in"
                       " %d seconds.",
-                      e.code, retry_delay)
+                      e.code if e.code is not None else e.cause, retry_delay)
             attempts += 1
             time.sleep(retry_delay)
         finally:
@@ -196,7 +200,8 @@ def _get_headers(headers=None):
     return allheaders
 
 
-def _geturl(url, headers=None, headers_cb=None, exception_cb=None, data=None):
+def _geturl(url, headers=None, headers_cb=None, exception_cb=None, data=None,
+            timeout=DEFAULT_TIMEOUT):
 
     headers = _get_headers(headers)
     if headers_cb:
@@ -207,7 +212,7 @@ def _geturl(url, headers=None, headers_cb=None, exception_cb=None, data=None):
 
     try:
         req = urllib_request.Request(url=url, data=data, headers=headers)
-        r = urllib_request.urlopen(req).read()
+        r = urllib_request.urlopen(req, timeout=timeout).read()
         # python2, we want to return bytes, which is what python3 does
         if isinstance(r, str):
             return r.decode()
@@ -229,7 +234,7 @@ def _geturl(url, headers=None, headers_cb=None, exception_cb=None, data=None):
 
 
 def geturl(url, headers=None, headers_cb=None, exception_cb=None,
-           data=None, retries=None, log=LOG.warn):
+           data=None, retries=None, log=LOG.warn, timeout=DEFAULT_TIMEOUT):
     """return the content of the url in binary_type. (py3: bytes, py2: str)"""
     if retries is None:
         retries = []
@@ -238,7 +243,8 @@ def geturl(url, headers=None, headers_cb=None, exception_cb=None,
     for trynum, naptime in enumerate(retries):
         try:
             return _geturl(url=url, headers=headers, headers_cb=headers_cb,
-                           exception_cb=exception_cb, data=data)
+                           exception_cb=exception_cb, data=data,
+                           timeout=timeout)
         except _ReRaisedException:
             raise curexc.exc
         except Exception as e:
@@ -250,7 +256,8 @@ def geturl(url, headers=None, headers_cb=None, exception_cb=None,
         time.sleep(naptime)
     try:
         return _geturl(url=url, headers=headers, headers_cb=headers_cb,
-                       exception_cb=exception_cb, data=data)
+                       exception_cb=exception_cb, data=data,
+                       timeout=timeout)
     except _ReRaisedException as e:
         raise e.exc
 
