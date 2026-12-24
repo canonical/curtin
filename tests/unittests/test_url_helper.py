@@ -77,6 +77,49 @@ class TestDownload(CiTestCase):
         self.assertTrue(filecmp.cmp(self.src_file, self.target_file),
                         "Downloaded file differed from source file.")
 
+    @mock.patch('curtin.url_helper.UrlReader')
+    def test_download_non_http_error_code_none_retries_cleanly(
+            self, urlreader_mock):
+        """Non-HTTP errors (code=None) should retry and raise UrlError, not TypeError."""
+        urlreader_mock.side_effect = url_helper.UrlError(
+            OSError("timed out"), code=None)
+
+        with self.assertRaises(url_helper.UrlError):
+            url_helper.download("http://example.invalid/img", self.target_file,
+                                retries=2, retry_delay=0)
+        self.assertEqual(3, urlreader_mock.call_count)
+
+    @mock.patch('curtin.url_helper.urllib_request.urlopen')
+    def test_url_reader_passes_default_and_custom_timeout(self, mock_urlopen):
+        mock_resp = mock.MagicMock()
+        mock_resp.info.return_value = {}
+        mock_urlopen.return_value = mock_resp
+
+        with url_helper.UrlReader("http://example.invalid/a"):
+            pass
+        self.assertEqual(
+            mock_urlopen.call_args.kwargs['timeout'],
+            url_helper.DEFAULT_TIMEOUT)
+
+        with url_helper.UrlReader("http://example.invalid/b", timeout=12):
+            pass
+        self.assertEqual(mock_urlopen.call_args.kwargs['timeout'], 12)
+
+    @mock.patch('curtin.url_helper.urllib_request.urlopen')
+    def test_geturl_passes_timeout(self, mock_urlopen):
+        mock_resp = mock.MagicMock()
+        mock_resp.read.return_value = b'ok'
+        mock_urlopen.return_value = mock_resp
+
+        self.assertEqual(b'ok', url_helper.geturl("http://example.invalid/x"))
+        self.assertEqual(
+            mock_urlopen.call_args.kwargs['timeout'],
+            url_helper.DEFAULT_TIMEOUT)
+
+        self.assertEqual(
+            b'ok', url_helper.geturl("http://example.invalid/y", timeout=7))
+        self.assertEqual(mock_urlopen.call_args.kwargs['timeout'], 7)
+
 
 class TestGetMaasVersion(CiTestCase):
     @mock.patch('curtin.url_helper.geturl')
