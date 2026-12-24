@@ -165,5 +165,22 @@ class TestCurtinGpgSubp(TestCurtinGpg):
         mock_under_subp.assert_has_calls(expected_calls)
         mock_sleep.assert_has_calls([call(1)])
 
+    @patch('curtin.util.time.sleep')
+    @patch('curtin.util.time.monotonic')
+    @patch('curtin.util._subp')
+    def test_recv_key_retry_timeout_stops_retries(
+            self, mock_under_subp, mock_monotonic, mock_sleep):
+        key = 'DEADBEEF'
+        keyserver = 'keyserver.ubuntu.com'
+        mock_under_subp.side_effect = util.ProcessExecutionError()
+        mock_monotonic.side_effect = [0.0, 65.0]
+
+        with self.assertRaises(ValueError):
+            gpg.recv_key(key, keyserver, retries=(1, 2, 5, 10),
+                         retry_timeout=60)
+
+        self.assertEqual(mock_under_subp.call_count, 1)
+        mock_sleep.assert_not_called()
+
 
 # vi: ts=4 expandtab syntax=python

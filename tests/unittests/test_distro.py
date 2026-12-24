@@ -294,6 +294,20 @@ class TestDistroIdentity(CiTestCase):
 
 class TestAptInstall(CiTestCase):
     @mock.patch.object(util.ChrootableTarget, "__enter__", new=lambda a: a)
+    @mock.patch('curtin.distro.set_unexecutable', return_value=None)
+    @mock.patch('curtin.util.subp')
+    def test_apt_update_passes_retry_timeout(self, m_subp, _m_unexec):
+        env = {'DEBIAN_FRONTEND': 'noninteractive'}
+        distro.apt_update(target='/target', env=env)
+        m_subp.assert_called_once_with(
+            ['apt-get', '--quiet', '--option=Acquire::Languages=none',
+             'update'],
+            env=env,
+            retries=(1, 2, 3),
+            retry_timeout=distro.DEFAULT_APT_RETRY_TIMEOUT,
+            target='/target')
+
+    @mock.patch.object(util.ChrootableTarget, "__enter__", new=lambda a: a)
     @mock.patch.dict(os.environ, clear=True)
     @mock.patch.object(distro, 'apt_install')
     @mock.patch.object(distro, 'apt_update')

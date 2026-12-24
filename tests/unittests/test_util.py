@@ -231,6 +231,65 @@ class TestSubp(CiTestCase):
         self.assertEqual(err, None)
         self.assertEqual(out, None)
 
+    @mock.patch('curtin.util.time.sleep')
+    @mock.patch('curtin.util.time.monotonic')
+    @mock.patch('curtin.util._subp')
+    def test_subp_retry_timeout_stops_after_budget_exceeded(
+            self, m_subp, m_monotonic, m_sleep):
+        """subp stops retrying once elapsed time reaches retry_timeout."""
+        m_subp.side_effect = util.ProcessExecutionError(exit_code=1)
+        # start_time=100.0, after first slow attempt t=165.0 (>= 60s budget)
+        m_monotonic.side_effect = [100.0, 165.0]
+
+        with self.assertRaises(util.ProcessExecutionError):
+            util.subp(['apt-get', 'update'], retries=(1, 2, 5, 10),
+                      retry_timeout=60)
+
+        self.assertEqual(m_subp.call_count, 1)
+        m_sleep.assert_not_called()
+
+    @mock.patch('curtin.util.time.sleep')
+    @mock.patch('curtin.util.time.monotonic')
+    @mock.patch('curtin.util._subp')
+    def test_subp_retry_timeout_skips_when_sleep_would_exceed_budget(
+            self, m_subp, m_monotonic, m_sleep):
+        """subp skips sleeping if elapsed + wait would exceed retry_timeout."""
+        m_subp.side_effect = util.ProcessExecutionError(exit_code=1)
+        # start_time=0.0, attempt 1 ends at 55.0; wait=10 would reach 65.0 > 60
+        m_monotonic.side_effect = [0.0, 55.0]
+
+        with self.assertRaises(util.ProcessExecutionError):
+            util.subp(['gpg', '--recv', 'KEY'], retries=(10, 20),
+                      retry_timeout=60)
+
+        self.assertEqual(m_subp.call_count, 1)
+        m_sleep.assert_not_called()
+
+    @mock.patch('curtin.util.time.sleep')
+    @mock.patch('curtin.util.time.monotonic')
+    @mock.patch('curtin.util._subp')
+    def test_subp_retry_timeout_allows_fast_retries(
+            self, m_subp, m_monotonic, m_sleep):
+        """Fast transient failures still get all retries within budget."""
+        m_subp.side_effect = [
+            util.ProcessExecutionError(exit_code=1),
+            util.ProcessExecutionError(exit_code=1),
+            ("ok", ""),
+        ]
+        # start=0.0, attempt 0 fails at 0.2s, attempt 1 fails at 1.4s
+        m_monotonic.side_effect = [0.0, 0.2, 1.4]
+
+        result = util.subp(['apt-get', 'update'], retries=(1, 2, 5, 10),
+                           retry_timeout=60)
+
+        self.assertEqual(result, ("ok", ""))
+        self.assertEqual(m_subp.call_count, 3)
+        self.assertEqual(m_sleep.call_args_list, [mock.call(1), mock.call(2)])
+
+    def test_subp_retry_timeout_negative_raises(self):
+        with self.assertRaises(ValueError):
+            util.subp(['true'], retries=(1,), retry_timeout=-1)
+
     def test_pipeline(self):
         ps1 = subprocess.Popen(["echo", "-n", "hello"], stdout=subprocess.PIPE)
 

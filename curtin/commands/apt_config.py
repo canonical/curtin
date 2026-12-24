@@ -35,6 +35,10 @@ APT_PREFERENCES_FN = "/etc/apt/preferences.d/90curtin.pref"
 # Default keyserver to use
 DEFAULT_KEYSERVER = "keyserver.ubuntu.com"
 
+# Maximum elapsed time (seconds) before skipping further retries on
+# slow/hung APT metadata/key operations.
+DEFAULT_APT_RETRY_TIMEOUT = 60
+
 # Default archive mirrors
 PRIMARY_ARCH_MIRRORS = {"PRIMARY": "http://archive.ubuntu.com/ubuntu/",
                         "SECURITY": "http://security.ubuntu.com/ubuntu/"}
@@ -760,7 +764,8 @@ def add_apt_key(keyname, ent, target=None):
             keyserver = ent['keyserver']
 
         ent['key'] = gpg.getkeybyid(ent['keyid'], keyserver,
-                                    retries=(1, 2, 5, 10))
+                                    retries=(1, 2, 5, 10),
+                                    retry_timeout=DEFAULT_APT_RETRY_TIMEOUT)
 
     if 'key' in ent:
         add_apt_key_raw(keyname, ent['key'], target)
@@ -803,7 +808,8 @@ def add_apt_sources(srcdict, target=None, template_params=None,
                     target, sys_resolvconf=True) as in_chroot:
                 try:
                     in_chroot.subp(["add-apt-repository", source],
-                                   retries=(1, 2, 5, 10))
+                                   retries=(1, 2, 5, 10),
+                                   retry_timeout=DEFAULT_APT_RETRY_TIMEOUT)
                 except util.ProcessExecutionError:
                     LOG.exception("add-apt-repository failed.")
                     raise
